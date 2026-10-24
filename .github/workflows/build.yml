@@ -5,8 +5,10 @@ name: Build patched Silo image
 # artwork-quality patch (patch/apply.py) and publish it to this repo's package.
 
 on:
+  # Once a day. A run only builds when upstream's latest image points at a
+  # commit that has no patched image yet; otherwise it exits in seconds.
   schedule:
-    - cron: "23 */4 * * *"
+    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       force:
@@ -114,6 +116,31 @@ jobs:
           go test -count=1 -v -run '^TestHQPatch' \
             ./internal/imagesize/ ./internal/catalog/ ./internal/api/handlers/
 
+      # Build the web bundle here and hand it to Docker as `frontend_dist`,
+      # exactly as upstream's release pipeline does. Upstream never builds the
+      # Dockerfile's in-image frontend stage, so it breaks whenever a web test
+      # imports a file outside web/ (e.g. docs/, which .dockerignore drops).
+      - name: Set up pnpm
+        if: steps.upstream.outputs.skip != 'true'
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: src/web/package.json
+
+      - name: Set up Node
+        if: steps.upstream.outputs.skip != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: src/web/pnpm-lock.yaml
+
+      - name: Build frontend
+        if: steps.upstream.outputs.skip != 'true'
+        working-directory: src/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
       - name: Set up Docker Buildx
         if: steps.upstream.outputs.skip != 'true'
         uses: docker/setup-buildx-action@v3
@@ -139,6 +166,7 @@ jobs:
           file: src/Dockerfile
           platforms: linux/amd64
           push: true
+          build-contexts: frontend_dist=./src/web/dist
           build-args: |
             BUILD_REVISION=${{ steps.upstream.outputs.rev }}
             BUILD_NUMBER=${{ steps.upstream.outputs.build_number }}

@@ -3,7 +3,7 @@
 An always-current build of [Silo Server](https://github.com/Silo-Server/silo-server)
 with sharper posters, title cards and backdrops.
 
-Every 4 hours a GitHub Actions workflow checks the official
+Once a day a GitHub Actions workflow checks the official
 `ghcr.io/silo-server/silo-server:latest` image. When upstream has shipped a new
 build, it rebuilds **that exact source commit** with a small patch and publishes
 it here:
