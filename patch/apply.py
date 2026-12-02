@@ -50,6 +50,23 @@ def sub_once(path: Path, pattern: str, repl, what: str, flags: int = 0) -> None:
     print(f"  ok  {what}")
 
 
+def find_defining_file(pkg: Path, pattern: str, what: str) -> Path:
+    """The one non-test .go file in pkg whose text matches pattern.
+
+    Upstream moves constants between files of a package (MaxCachedOriginalDimension
+    went from imageutil.go to shared.go), so look across the package instead of
+    pinning a file name.
+    """
+    hits = [
+        f for f in sorted(pkg.glob("*.go"))
+        if not f.name.endswith("_test.go") and re.search(pattern, f.read_text(encoding="utf-8"))
+    ]
+    if len(hits) != 1:
+        names = ", ".join(f.name for f in hits) or "none"
+        raise PatchError(f"{what}: expected exactly 1 defining file in {pkg}, found {names}")
+    return hits[0]
+
+
 def add_file(root: Path, rel: str, content: str) -> None:
     path = root / rel
     if path.exists():
@@ -59,12 +76,18 @@ def add_file(root: Path, rel: str, content: str) -> None:
 
 
 def patch(root: Path) -> None:
-    imageutil = root / "internal/imageutil/imageutil.go"
+    imageutil_pkg = root / "internal/imageutil"
     artworkkey = root / "internal/artworkkey/artworkkey.go"
     imagesize = root / "internal/imagesize/imagesize.go"
     catalog = root / "internal/catalog/detail.go"
     handlers = root / "internal/api/handlers/items.go"
-    for f in (imageutil, artworkkey, imagesize, catalog, handlers):
+    if not imageutil_pkg.is_dir():
+        raise PatchError("missing internal/imageutil — upstream layout changed")
+    webp_re = r"(\bwebpQuality\s*=\s*)(\d+)"
+    original_re = r"(\bconst MaxCachedOriginalDimension\s*=\s*)(\d+)"
+    webp_file = find_defining_file(imageutil_pkg, webp_re, "WebP quality")
+    original_file = find_defining_file(imageutil_pkg, original_re, "original cap")
+    for f in (webp_file, original_file, artworkkey, imagesize, catalog, handlers):
         if not f.is_file():
             raise PatchError(f"missing {f.relative_to(root)} — upstream layout changed")
         if MARK in f.read_text(encoding="utf-8"):
@@ -83,14 +106,14 @@ def patch(root: Path) -> None:
         return repl
 
     sub_once(
-        imageutil,
-        r"(\bwebpQuality\s*=\s*)(\d+)",
+        webp_file,
+        webp_re,
         at_least(WEBP_QUALITY, "WebP quality"),
         f"WebP quality >= {WEBP_QUALITY}",
     )
     sub_once(
-        imageutil,
-        r"(\bconst MaxCachedOriginalDimension\s*=\s*)(\d+)",
+        original_file,
+        original_re,
         at_least(MAX_ORIGINAL_DIMENSION, "original cap"),
         f"original cap >= {MAX_ORIGINAL_DIMENSION}px",
     )
